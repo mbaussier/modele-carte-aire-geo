@@ -45,6 +45,7 @@ from qgis.core import (
     QgsProcessingParameterVectorLayer,
     QgsProject,
     QgsExpressionContextUtils,
+    QgsProcessingUtils,
     QgsVectorLayer,
     QgsVectorFileWriter,
 )
@@ -761,7 +762,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         # Étape 4 : écrasement de la couche emprise_atlas du GeoPackage
         # ------------------------------------------------------------------
         self._ecraser_couche_gpkg(
-            chemin_gpkg, outputs['Mini_vue']['OUTPUT'], feedback)
+            chemin_gpkg, outputs['Mini_vue']['OUTPUT'], context, feedback)
 
         # ------------------------------------------------------------------
         # Étape 5 : rafraîchissement et sauvegarde éventuels
@@ -822,15 +823,23 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             "CHEMIN_GPKG en tête de script." % NOM_COUCHE_GPKG)
 
     @staticmethod
-    def _ecraser_couche_gpkg(chemin_gpkg, chemin_source, feedback):
+    def _ecraser_couche_gpkg(chemin_gpkg, chemin_source, context, feedback):
         """Écrase la couche NOM_COUCHE_GPKG du GeoPackage avec le
         résultat de la chaîne de calcul."""
         if not os.path.exists(chemin_gpkg):
             raise QgsProcessingException(
                 'GeoPackage introuvable : %s' % chemin_gpkg)
 
-        couche = QgsVectorLayer(chemin_source, 'emprises_calculees', 'ogr')
-        if not couche.isValid():
+        # Le résultat de la chaîne est une couche temporaire référencée
+        # par son identifiant dans le contexte Processing : on la
+        # résout depuis le contexte (ou le projet), avec repli sur
+        # une lecture directe du chemin.
+        couche = QgsProcessingUtils.mapLayerFromString(
+            chemin_source, context)
+        if couche is None:
+            couche = QgsVectorLayer(
+                chemin_source, 'emprises_calculees', 'ogr')
+        if not couche or not couche.isValid():
             raise QgsProcessingException(
                 "Impossible de lire le résultat du calcul : %s"
                 % chemin_source)
