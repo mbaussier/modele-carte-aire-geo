@@ -850,9 +850,15 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         options.actionOnExistingFile = \
             QgsVectorFileWriter.CreateOrOverwriteLayer
 
-        erreur, message = QgsVectorFileWriter.writeAsVectorFormatV3(
+        # Le nombre de valeurs renvoyées varie selon la version de QGIS :
+        # (erreur, message) ou (erreur, nouveau_nom, message).
+        retour = QgsVectorFileWriter.writeAsVectorFormatV3(
             couche, chemin_gpkg,
             QgsProject.instance().transformContext(), options)
+        if len(retour) == 3:
+            erreur, _nouveau, message = retour
+        else:
+            erreur, message = retour
         if erreur != QgsVectorFileWriter.NoError:
             raise QgsProcessingException(
                 "Erreur d'écriture dans le GeoPackage (%s) : %s"
