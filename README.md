@@ -21,6 +21,17 @@ Copier le fichier calcul_emprises.py dans le dossier des scripts Processing du p
 
 L'outil apparaît dans la boîte à outils Traitements, sous Scripts > Emprises > Calcul des emprises.
 
+## Installation automatique (macro projet)
+
+Pour que l'outil s'installe tout seul à l'ouverture du projet sur un autre poste :
+
+1. Placer calcul_emprises.py dans le même dossier que le fichier projet .qgs
+2. Ouvrir Projet > Propriétés > Macros et remplacer le contenu de l'éditeur par le code de macro_projet.py
+3. Enregistrer le projet
+4. Sur chaque poste : Paramètres > Options > Général > Autoriser les macros du projet à être exécutées : "Demander" ou "Toujours"
+
+À l'ouverture du projet, QGIS demande l'autorisation d'exécuter les macros ; après acceptation, le script est copié dans le profil et l'outil apparaît dans la boîte à outils. Diffuser le dossier complet du projet (projet .qgs, GeoPackage et script) suffit alors pour installer l'outil sur un nouveau poste.
+
 ## Configuration
 
 La section CONFIGURATION en tête du script contient :
