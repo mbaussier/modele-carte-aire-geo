@@ -60,10 +60,23 @@ from qgis import processing
 # détection échoue.
 CHEMIN_GPKG = None
 
-# Nom de la couche "emprise_atlas" à écraser dans le GeoPackage.
+# Nom de la couche "emprise_atlas" à écraser dans le GeoPackage
+# (dans le projet : modeleRGEO.gpkg, filtre d'affichage "mini_vue" = 1,
+# conservé après écrasement et rechargement).
 NOM_COUCHE_GPKG = 'emprise_atlas'
 
+# Identifiant de la couche aire-geo, qui pré-remplit le formulaire.
+# Dans le projet : couche "AIRE-GEOGRAPHIQUE" (modeleRGEO.gpkg, AOC).
+COUCHE_AIREGEO = (
+    'Couche_regroup_e_e93aca3e_7a41_4c12_af79_bd81ea620e32')
+
 # Identifiants des couches du projet utilisées par la chaîne de calcul.
+# Dans le projet :
+#   - communes 2010 : "sélectionnez les communes à cartographier
+#     en partie" (PostgreSQL, ign_bdcarto_commune_2010)
+#   - emprise personnalisée : "ajoutez des emprises personnalisées"
+#     (modeleRGEO.gpkg)
+#   - communes 2026 : "communes 2026" (PostgreSQL, dgfip_commune_2026)
 # ATTENTION : un identifiant change si la couche est supprimée puis
 # rechargée dans le projet. Pour retrouver l'identifiant courant, tapez
 # dans la console Python :
@@ -197,9 +210,12 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
 
     def initAlgorithm(self, config=None):
         # ---- Couche d'entrée de la chaîne de calcul ----
+        # Pré-remplie avec COUCHE_AIREGEO si la couche existe
+        # encore dans le projet ; sinon, l'utilisateur la choisit.
         self.addParameter(QgsProcessingParameterVectorLayer(
             'AIREGEO', 'aire-geo (périmètre de la dénomination)',
-            types=[QgsProcessing.TypeVectorPolygon], defaultValue=None))
+            types=[QgsProcessing.TypeVectorPolygon],
+            defaultValue=COUCHE_AIREGEO))
 
         # ---- Le formulaire : un paramètre = un champ ----
         for v in VARIABLES:
@@ -319,6 +335,18 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                     u'la section CONFIGURATION du script (voir la '
                     u'commande Python indiquée en commentaire).'
                     % libelle)
+
+        # Contrôle spécifique : la couche des communes 2010 doit avoir
+        # une sélection (ce sont les communes à cartographier en
+        # partie), sinon le calcul produit un résultat vide.
+        couche_com10 = projet.mapLayer(COUCHE_COMMUNE_2010)
+        if couche_com10 is not None and \
+                couche_com10.selectedFeatureCount() == 0:
+            raise QgsProcessingException(
+                u"Aucune commune sélectionnée sur la couche « sélectionnez "
+                u"les communes à cartographier en partie ». Sélectionnez "
+                u"d'abord les communes à afficher en partie, puis "
+                u"relancez l'outil.")
 
         chemin_gpkg = self._chemin_gpkg(feedback)
 
