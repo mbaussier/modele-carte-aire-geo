@@ -3,106 +3,204 @@
 Calcul des emprises (point d'entrée unique)
 ===========================================
 
-Enchaîne : formulaire -> variables du projet -> chaîne de calcul
-(intégrée, ex-modele "calcul des emprises") -> écrasement de la couche
-"emprise_atlas" dans le GeoPackage -> rafraîchissement de la carte.
+Ce script est un "algorithme" pour la boîte à outils Traitements de
+QGIS. Il remplace deux manipulations par un seul double-clic :
+- l'ancien modèle "calcul des emprises" (26 pas enchaînés) ;
+- l'écrasement manuel de la couche emprise_atlas du GeoPackage.
 
-Le chemin du GeoPackage est détecté automatiquement : soit le projet
-est enregistré dans le .gpkg, soit la couche emprise_atlas du projet
-pointe vers lui (voir _chemin_gpkg). Forcer un chemin : renseigner
-CHEMIN_GPKG dans la section CONFIGURATION.
+CE QU'IL FAIT, DANS L'ORDRE
+---------------------------
 
-Installation : enregistrer ce fichier dans le dossier des scripts
-Processing du profil, puis relancer QGIS.
+1. Il affiche un FORMULAIRE (référence INAO, nom du SIQO, dates,
+   sources, etc.).
+2. Les valeurs saisies sont enregistrées dans les VARIABLES DU
+   PROJET : elles deviennent utilisables partout dans la carte et
+   les compositions Atlas via des expressions du type
+   @REF_INAO, @DATE_CN, @SIGNE_SIQO...
+   (dans QGIS : mise en forme définie par données, étiquettes,
+   textes de composition, etc.)
+3. Il exécute la chaîne de calcul des emprises (l'ancien modèle,
+   converti en Python et intégré à la section "Étape 3" ci-dessous).
+4. Il ÉCRASE la couche "emprise_atlas" du GeoPackage avec le
+   résultat du calcul.
+5. Il rafraîchit la couche à l'écran (et peut sauvegarder le
+   projet, en option).
 
-  Windows : %AppData%\\QGIS\\QGIS3\\profiles\\default\\processing\\scripts\\
-  Linux   : ~/.local/share/QGIS/QGIS3/profiles/default/processing/scripts/
+INSTALLATION
+------------
 
-L'outil apparaît dans la boîte à outils, sous Scripts > Emprises >
-"Calcul des emprises".
+Enregistrer ce fichier dans le dossier des scripts Processing du
+profil, puis relancer QGIS :
 
-IMPORTANT : la chaîne de calcul ci-dessous est une copie de l'export
-Python du modele "calcul des emprises". Si vous modifiez le modele
-dans le modeleur, pensez a répercuter les changements ici.
+  Windows : %AppData%\\QGIS\\QGIS3\\profiles\\<profil>\\processing\\scripts\\
+  Linux   : ~/.local/share/QGIS/QGIS3/profiles/<profil>/processing/scripts/
 
-En cas d'échec, le pas fautif et le message d'erreur sont visibles
-dans l'onglet "Journal" de la boîte de dialogue, ainsi que dans le
-panneau Messages (Vue > Panneaux > Messages, onglet Processing).
+L'outil apparaît alors dans la boîte à outils Traitements, sous
+Scripts > Emprises > "Calcul des emprises".
+
+MODE D'EMPLOI
+-------------
+
+1. Sélectionner AU PRÉALABLE, sur la couche "sélectionnez les
+   communes à cartographier en partie", les communes à afficher
+   en partie (sinon le script s'arrête avec un message clair).
+2. Double-cliquer sur l'outil, remplir le formulaire, Exécuter.
+3. La couche emprise_atlas est recalculée puis écrasée dans le
+   GeoPackage ; la carte se met à jour toute seule.
+
+EN CAS D'ÉCHEC
+--------------
+
+Le pas fautif et le message d'erreur sont visibles dans l'onglet
+"Journal" de la boîte de dialogue, ainsi que dans le panneau
+Messages (Vue > Panneaux > Messages, onglet Processing).
+
+COMMENT SE REPÉRER DANS CE FICHIER
+-----------------------------------
+
+- Les lignes commençant par # sont des COMMENTAIRES : Python les
+  ignore complètement. Tout le reste lui sert à calculer.
+
+- Le fichier se découpe en deux grandes parties :
+    PARTIE 1 : CONFIGURATION  -> les seules lignes que vous êtes
+                                 censé adapter à votre projet.
+    PARTIE 2 : L'ALGORITHME   -> le fonctionnement. À ne modifier
+                                 que si vous savez ce que vous
+                                 faites (chaque section est
+                                 balisée et commentée).
+
+- IMPORTANT : la chaîne de calcul de la PARTIE 2 (Étape 3) est
+  la copie, nettoyée et commentée, de l'export Python du modèle
+  "calcul des emprises". Si vous modifiez le modèle dans le
+  modeleur QGIS, il faut répercuter les changements ici.
 """
 
-import os
+# ---------------------------------------------------------------------------
+# IMPORTATIONS
+# ---------------------------------------------------------------------------
+# Python et QGIS fournissent des "briques" toutes prêtes. Ces lignes
+# disent simplement : "j'aurai besoin des briques suivantes".
+# Rien à modifier ici.
 
-from qgis.core import (
-    QgsProcessing,
-    QgsProcessingAlgorithm,
-    QgsProcessingException,
-    QgsProcessingMultiStepFeedback,
-    QgsProcessingParameterNumber,
-    QgsProcessingParameterString,
-    QgsProcessingParameterEnum,
-    QgsProcessingParameterBoolean,
-    QgsProcessingParameterDateTime,
-    QgsProcessingParameterVectorLayer,
-    QgsProject,
-    QgsExpressionContextUtils,
-    QgsProcessingUtils,
-    QgsVectorLayer,
-    QgsVectorFileWriter,
+import os                      # chemins de fichiers (existe, existe pas...)
+
+from qgis.core import (        # briques du coeur de QGIS
+    QgsProcessing,             #   utilitaires Processing (sorties temporaires)
+    QgsProcessingAlgorithm,    #   la "moule" d'un algorithme Processing
+    QgsProcessingException,    #   les erreurs affichables dans le journal
+    QgsProcessingMultiStepFeedback,  # barre de progression multi-pas
+    QgsProcessingParameterNumber,    # champ numérique du formulaire
+    QgsProcessingParameterString,    # champ texte du formulaire
+    QgsProcessingParameterEnum,      # liste déroulante du formulaire
+    QgsProcessingParameterBoolean,   # case à cocher du formulaire
+    QgsProcessingParameterDateTime,  # sélecteur de date du formulaire
+    QgsProcessingParameterVectorLayer,  # sélecteur de couche du formulaire
+    QgsProject,                 #  le projet QGIS ouvert
+    QgsExpressionContextUtils, #  lecture/écriture des variables du projet
+    QgsProcessingUtils,        #  retrouver une couche créée par le calcul
+    QgsVectorLayer,            #  une couche vectorielle
+    QgsVectorFileWriter,       #  écriture de fichiers (dont GeoPackage)
 )
-from qgis import processing
+from qgis import processing    # moteur d'exécution des algorithmes
 
 
-# =============================================================================
-# 1. CONFIGURATION
-# =============================================================================
+# ===========================================================================
+# PARTIE 1 : CONFIGURATION
+# ===========================================================================
+# C'est la seule partie du fichier que vous êtes censé modifier :
+# elle adapte le script à VOTRE projet (noms de couches, variables).
+# Chaque réglage est expliqué en dessous de la ligne concernée.
 
-# Chemin du GeoPackage (données + projet).
-# None = détection automatique. Renseignez-le uniquement si la
-# détection échoue.
+# ---------------------------------------------------------------------------
+# 1.1. Le GeoPackage
+# ---------------------------------------------------------------------------
+
+# Chemin complet du GeoPackage (fichier .gpkg qui contient les données).
+# None = détection AUTOMATIQUE (essayée dans cet ordre) :
+#   1) le fichier projet est enregistré dans un .gpkg ;
+#   2) une couche du projet pointe vers le .gpkg (celui de
+#      emprise_atlas, en pratique).
+# Ne renseignez CHEMIN_GPKG que si la détection automatique échoue.
+# Exemple : r'C:/Users/baussier/Desktop/modeleRGEO.gpkg'
 CHEMIN_GPKG = None
 
-# Nom de la couche "emprise_atlas" à écraser dans le GeoPackage
-# (dans le projet : modeleRGEO.gpkg, filtre d'affichage "mini_vue" = 1,
-# conservé après écrasement et rechargement).
+# Nom de la couche, DANS le GeoPackage, que le calcul écrase.
+# C'est la couche utilisée par la mise en forme de la carte et
+# l'Atlas. Dans le projet, elle est affichée avec un filtre
+# "mini_vue" = 1 ; ce filtre est conservé après écrasement.
 NOM_COUCHE_GPKG = 'emprise_atlas'
 
-# Identifiant de la couche aire-geo, qui pré-remplit le formulaire.
-# Dans le projet : couche "AIRE-GEOGRAPHIQUE" (modeleRGEO.gpkg, AOC).
+# ---------------------------------------------------------------------------
+# 1.2. Les couches du projet utilisées par le calcul
+# ---------------------------------------------------------------------------
+# Dans QGIS, chaque couche possède un IDENTIFIANT INTERNE unique
+# (différent de son nom visible). L'identifiant est plus fiable que
+# le nom : deux couches peuvent porter le même nom, jamais le même
+# identifiant.
+#
+# ATTENTION : l'identifiant CHANGE si la couche est supprimée puis
+# rechargée dans le projet. Pour retrouver l'identifiant courant
+# d'une couche, ouvrir la console Python (Ctrl+Alt+P) et taper :
+#
+#   for lid, c in QgsProject.instance().mapLayers().items():
+#       print(c.name(), '=>', lid)
+#
+# puis recopier la valeur ici.
+
+# Couche "AIRE-GEOGRAPHIQUE" (dans modeleRGEO.gpkg, table AOC).
+# C'est le périmètre de la dénomination : elle pré-remplit le
+# champ "aire-geo" du formulaire.
 COUCHE_AIREGEO = (
     'Couche_regroup_e_e93aca3e_7a41_4c12_af79_bd81ea620e32')
 
-# Identifiants des couches du projet utilisées par la chaîne de calcul.
-# Dans le projet :
-#   - communes 2010 : "sélectionnez les communes à cartographier
-#     en partie" (PostgreSQL, ign_bdcarto_commune_2010)
-#   - emprise personnalisée : "ajoutez des emprises personnalisées"
-#     (modeleRGEO.gpkg)
-#   - communes 2026 : "communes 2026" (PostgreSQL, dgfip_commune_2026)
-# ATTENTION : un identifiant change si la couche est supprimée puis
-# rechargée dans le projet. Pour retrouver l'identifiant courant, tapez
-# dans la console Python :
-#   for lid, c in QgsProject.instance().mapLayers().items():
-#       print(c.name(), '=>', lid)
+# Couche "sélectionnez les communes à cartographier en partie"
+# (PostgreSQL, ign_bdcarto_commune_2010). L'utilisateur doit
+# SÉLECTIONNER dessus les communes concernées avant de lancer
+# l'outil (c'est contrôlé au lancement).
 COUCHE_COMMUNE_2010 = (
     'ign_bdcarto_commune_2010_b5d2fa06_0b8a_4ef2_88b7_cea138eece31')
+
+# Couche "ajoutez des emprises personnalisées"
+# (dans modeleRGEO.gpkg) : emprises dessinées à la main, ajoutées
+# au résultat.
 COUCHE_EMPRISE_PERSO = (
     'emprise_personnalise_53afdf66_ee7f_4c9d_b775_7e1242973288')
+
+# Couche "communes 2026" (PostgreSQL, dgfip_commune_2026) : la
+# référence des communes actuelles.
 COUCHE_COMMUNE_2026 = (
     'dgfip_commune_2026_a52409ec_0233_4e0b_b260_4a358f882b8e')
 
-# Liste des variables de projet instanciées par le formulaire.
-# Chaque entrée génère :
-#   - un champ dans la boîte de dialogue (paramètre Processing),
-#   - une variable de projet accessible partout via @nom_variable
-#     (mise en forme définie par données, étiquettes, compositions
-#     Atlas, expressions...).
+# ---------------------------------------------------------------------------
+# 1.3. Les variables du projet instanciées par le formulaire
+# ---------------------------------------------------------------------------
+# Chaque ligne de la liste VARIABLES ci-dessous fabrique AUTOMATIQUEMENT :
+#   - un champ dans la boîte de dialogue (grâce à initAlgorithm),
+#   - et une VARIABLE DE PROJPT une fois la valeur saisie, utilisable
+#     partout dans QGIS via @nom_variable (étiquettes, compositions
+#     Atlas, mise en forme définie par données, expressions...).
 #
-# Types disponibles :
-#   'number' : champ numérique ('entier': True pour un entier)
-#   'string' : champ texte ('multiligne': True pour un texte long)
-#   'date'   : sélecteur de date, facultatif (vide = variable
-#              actuelle du projet conservée)
-#   'enum'   : liste déroulante ('options' obligatoire)
+# Chaque entrée est un "dictionnaire" (des paires clé: valeur entre
+# accolades). Les clés utilisées :
+#   'type'    : le genre de champ. Valeurs possibles :
+#                 'number' -> champ numérique (précisez 'entier': True
+#                             pour un nombre entier)
+#                 'string' -> champ texte ('multiligne': True pour un
+#                             texte long sur plusieurs lignes)
+#                 'date'   -> sélecteur de date, FACULTATIF (laissé
+#                             vide = la valeur actuelle du projet est
+#                             conservée)
+#                 'enum'   -> liste déroulante (clé 'options'
+#                             obligatoire)
+#   'param'   : nom interne du champ (ne pas changer sans raison).
+#   'label'   : texte affiché dans le formulaire.
+#   'var'     : nom de la variable projet : @var, utilisable dans
+#               les expressions de la carte.
+#   'defaut'  : valeur pré-remplie dans le formulaire.
+#
+# Pour AJOUTER une variable : copier un bloc existant, coller,
+# adapter. Pour la RETIRER : supprimer le bloc.
+
 VARIABLES = [
     # ---- Identification de la demande ----
     {
@@ -140,6 +238,8 @@ VARIABLES = [
         'defaut': 'MAE',
     },
     # ---- Dates ----
+    # Laisser une date vide = la valeur actuelle de la variable dans
+    # le projet est conservée (aucun changement).
     {
         'type': 'date', 'param': 'DATE_CN',
         'label': 'Date du CN', 'var': 'DATE_CN',
@@ -169,38 +269,63 @@ VARIABLES = [
         'multiligne': True,
     },
     # NB : les variables AOC_AGRO, AOC_VIN, IGP_AGRO, IGP_VIN (intitulés
-    # complets des comités nationaux) ne figurent pas dans le
-    # formulaire : elles conservent leur valeur actuelle dans le projet.
+    # complets des comités nationaux) ne figurent PAS dans le
+    # formulaire : elles conservent leur valeur actuelle dans le
+    # projet, sans être touchées par l'outil.
 ]
 
 
-# =============================================================================
-# 2. ALGORITHME
-# =============================================================================
+# ===========================================================================
+# PARTIE 2 : L'ALGORITHME
+# ===========================================================================
+# Un "algorithme Processing" est une classe Python (un moule) qui
+# hérite de QgsProcessingAlgorithm. À partir de ce moule, QGIS sait
+# construire TOUT SEUL :
+#   - la boîte de dialogue (un champ par paramètre déclaré),
+#   - l'affichage dans la boîte à outils (nom, groupe, aide),
+#   - l'exécution et le journal.
+# Nous n'avons donc qu'à décrire : le formulaire (initAlgorithm),
+# le travail (processAlgorithm) et quelques fonctions utilitaires.
 
 class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
 
+    # ------------------------------------------------------------------
+    # 2.1. Carte d'identité de l'outil
+    # ------------------------------------------------------------------
+    # Ces petites méthodes disent à QGIS comment appeler et ranger
+    # l'outil. Elles ne calculent rien.
+
     def name(self):
+        # Nom interne technique (sans espaces ni accents).
         return 'calcul_emprises_formulaire'
 
     def displayName(self):
+        # Nom affiché dans la boîte à outils.
         return 'Calcul des emprises'
 
     def group(self):
+        # Sous-dossier de la rubrique Scripts dans la boîte à outils.
         return 'Emprises'
 
     def groupId(self):
+        # Identifiant interne du sous-dossier.
         return 'emprises'
 
     def createInstance(self):
+        # Permet à QGIS de créer une copie vierge de l'outil
+        # (utilisé à chaque ouverture de la boîte de dialogue).
         return CalculEmprisesFormulaire()
 
     def flags(self):
-        # Force l'exécution dans le thread principal : indispensable
-        # pour modifier le projet, le sauvegarder et rafraîchir la carte.
+        # Force l'exécution dans le thread principal de QGIS.
+        # C'est INDISPENSABLE ici : l'outil modifie le projet
+        # (variables, sauvegarde) et rafraîchit la carte, choses
+        # interdites depuis un thread d'arrière-plan.
         return super().flags() | QgsProcessingAlgorithm.FlagNoThreading
 
     def shortHelpString(self):
+        # Texte d'aide affiché dans le panneau droit de la boîte
+        # de dialogue (onglet "Aide").
         return (
             "Ouvre un formulaire, instancie les variables du projet "
             "(accessibles via @nom_variable dans toute la mise en forme "
@@ -209,18 +334,30 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             "emprise_atlas dans le GeoPackage du projet."
         )
 
+    # ------------------------------------------------------------------
+    # 2.2. Le formulaire (ce que voit l'utilisateur au lancement)
+    # ------------------------------------------------------------------
+    # initAlgorithm est appelée par QGIS au moment de construire la
+    # boîte de dialogue. Chaque appel à self.addParameter ajoute un
+    # champ. Les champs sont déclarés dans l'ordre d'affichage.
+
     def initAlgorithm(self, config=None):
+
         # ---- Couche d'entrée de la chaîne de calcul ----
-        # Pré-remplie avec COUCHE_AIREGEO si la couche existe
-        # encore dans le projet ; sinon, l'utilisateur la choisit.
+        # Sélecteur de couche, pré-rempli avec COUCHE_AIREGEO si la
+        # couche existe encore dans le projet (sinon, l'utilisateur
+        # la choisit dans la liste déroulante).
         self.addParameter(QgsProcessingParameterVectorLayer(
             'AIREGEO', 'aire-geo (périmètre de la dénomination)',
             types=[QgsProcessing.TypeVectorPolygon],
             defaultValue=COUCHE_AIREGEO))
 
-        # ---- Le formulaire : un paramètre = un champ ----
+        # ---- Les champs du formulaire : un par variable ----
+        # La liste VARIABLES (PARTIE 1) décrit les champs ; cette
+        # boucle crée le bon type de champ pour chaque entrée.
         for v in VARIABLES:
             if v['type'] == 'number':
+                # Champ numérique : entier ou décimal.
                 self.addParameter(QgsProcessingParameterNumber(
                     v['param'], v['label'],
                     type=(QgsProcessingParameterNumber.Integer
@@ -228,22 +365,33 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                           else QgsProcessingParameterNumber.Double),
                     defaultValue=v['defaut']))
             elif v['type'] == 'string':
+                # Champ texte (une ou plusieurs lignes).
                 self.addParameter(QgsProcessingParameterString(
                     v['param'], v['label'], defaultValue=v['defaut'],
                     multiLine=v.get('multiligne', False)))
             elif v['type'] == 'date':
+                # Sélecteur de date, FACULTATIF (optional=True) :
+                # on peut le laisser vide.
                 self.addParameter(QgsProcessingParameterDateTime(
                     v['param'], v['label'],
                     type=QgsProcessingParameterDateTime.Date,
                     optional=True, defaultValue=v.get('defaut')))
             elif v['type'] == 'enum':
+                # Liste déroulante : QGIS renverra un NUMÉRO
+                # d'option, traduit en texte plus loin
+                # (voir processAlgorithm, Étape 1).
                 self.addParameter(QgsProcessingParameterEnum(
                     v['param'], v['label'], options=v['options'],
                     defaultValue=v['defaut']))
             else:
+                # Filet de sécurité : une entrée de VARIABLES avec un
+                # 'type' mal orthographié est signalée tout de suite.
                 raise ValueError('Type de variable inconnu : %s' % v['type'])
 
-        # ---- Options d'exécution ----
+        # ---- Options d'exécution (cases à cocher) ----
+        # Permet de ne mettre à jour QUE les variables (sans
+        # relancer le calcul), ou d'automatiser le rechargement
+        # et la sauvegarde.
         self.addParameter(QgsProcessingParameterBoolean(
             'LANCER_CALCUL', 'Relancer le calcul des emprises',
             defaultValue=True))
@@ -256,34 +404,70 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             'Sauvegarder le projet dans le GeoPackage',
             defaultValue=False))
 
-    # ---------------------------------------------------------------------
-    # Exécution d'un pas de la chaîne, avec message d'erreur contextualisé
-    # ---------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # 2.3. Exécutant d'un pas de la chaîne
+    # ------------------------------------------------------------------
+    # Petite méthode utilitaire : elle exécute UN algorithme de la
+    # chaîne et, s'il échoue, réaffiche l'erreur en précisant QUEL
+    # pas a planté. Sans elle, une erreur de géométrie au pas 9
+    # afficherait un message technique générique ; avec elle, le
+    # journal dit par exemple :
+    #   Échec du pas "RepareCom2026" (native:fixgeometries) : ...
 
     @staticmethod
     def _pas(nom, algo, alg_params, context, multi, outputs):
         """Exécute un algorithme enfant et signale précisément le pas
         en échec dans le journal, avec l'erreur d'origine."""
         try:
+            # processing.run = "exécute l'algorithme 'algo' avec les
+            # paramètres 'alg_params'". Le résultat (un dictionnaire,
+            # ici rangé dans outputs[nom]) contient au minimum
+            # 'OUTPUT' : la couche produite par le pas.
             outputs[nom] = processing.run(
                 algo, alg_params, context=context, feedback=multi,
                 is_child_algorithm=True)
         except QgsProcessingException as e:
+            # Erreur "normale" d'un algorithme (données invalides,
+            # couche manquante...) : on la reformule avec le nom
+            # du pas, puis on stoppe l'outil.
             raise QgsProcessingException(
                 u'Échec du pas "%s" (%s) : %s' % (nom, algo, str(e)))
         except Exception as e:  # erreur inattendue (contournerait le pas)
+            # Erreur hors Processing (bug pur) : même principe, on
+            # précise le pas pour pouvoir localiser le problème.
             raise QgsProcessingException(
                 u'Erreur inattendue au pas "%s" (%s) : %r'
                 % (nom, algo, e))
+
+    # ------------------------------------------------------------------
+    # 2.4. Le déroulé de l'outil
+    # ------------------------------------------------------------------
+    # processAlgorithm est LA méthode que QGIS appelle quand on
+    # clique sur "Exécuter". "parameters" contient les valeurs
+    # saisies dans le formulaire ; "feedback" permet d'écrire dans
+    # le journal et la barre de progression ; "context" porte les
+    # infos d'exécution (couches temporaires notamment).
+    #
+    # Le déroulé se lit en 5 étapes balisées :
+    #   Étape 1 : lire le formulaire -> écrire les variables projet
+    #   Étape 2 : vérifications avant calcul (messages d'erreur clairs)
+    #   Étape 3 : la chaîne de calcul (ex-modèle, 27 pas)
+    #   Étape 4 : écrasement de la couche emprise_atlas du GeoPackage
+    #   Étape 5 : rechargement de la couche + sauvegarde éventuelle
 
     def processAlgorithm(self, parameters, context, feedback):
         projet = QgsProject.instance()
 
         # ------------------------------------------------------------------
-        # Étape 1 : lecture du formulaire et écriture des variables projet
+        # ÉTAPE 1 : lecture du formulaire et écriture des variables projet
         # ------------------------------------------------------------------
+        # Pour chaque champ déclaré dans VARIABLES, on récupère la
+        # valeur saisie puis on l'enregistre comme variable du projet.
+        # Une fois écrite, la variable est immédiatement lisible par
+        # la carte et les compositions, via @nom_variable.
         for v in VARIABLES:
             if v['type'] == 'number':
+                # Les nombres sont lus en entier ou en décimal.
                 if v.get('entier'):
                     valeur = self.parameterAsInt(
                         parameters, v['param'], context)
@@ -291,40 +475,62 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                     valeur = self.parameterAsDouble(
                         parameters, v['param'], context)
             elif v['type'] == 'string':
+                # Les textes sont lus tels quels.
                 valeur = self.parameterAsString(
                     parameters, v['param'], context)
             elif v['type'] == 'date':
+                # Les dates sont converties au format indiqué dans
+                # VARIABLES (ex. dd/MM/yyyy -> 25/12/2026).
                 date = self.parameterAsDateTime(
                     parameters, v['param'], context)
                 if date.isValid():
                     valeur = date.toString(v.get('format', 'dd/MM/yyyy'))
                 else:
-                    # Champ non renseigné : la variable actuelle du
-                    # projet est conservée telle quelle.
+                    # Champ laissé vide : on ne touche à rien, la
+                    # variable garde sa valeur actuelle dans le
+                    # projet. C'est un choix volontaire : une date
+                    # non renseignée ne doit pas écraser l'existant.
                     feedback.pushInfo(
                         '@%s non renseignée, valeur actuelle conservée.'
                         % v['var'])
                     continue
             else:  # enum : on stocke la valeur, pas l'index
+                # Les listes déroulantes renvoient un NUMÉRO
+                # d'option (0, 1, 2...) : on le traduit en texte
+                # avant de l'enregistrer dans le projet.
                 index = self.parameterAsEnum(parameters, v['param'], context)
                 valeur = v['options'][index]
 
+            # C'est ICI que la variable du projet est écrite.
             QgsExpressionContextUtils.setProjectVariable(
                 projet, v['var'], valeur)
+            # Chaque écriture est confirmée dans le journal.
             feedback.pushInfo('Variable @%s = %s' % (v['var'], valeur))
 
+        # L'utilisateur peut décocher "Relancer le calcul" pour ne
+        # faire QUE la mise à jour des variables : on s'arrête là.
         if not self.parameterAsBoolean(parameters, 'LANCER_CALCUL', context):
             feedback.pushInfo(
                 'Variables mises à jour. Calcul non relancé.')
             return {}
 
         # ------------------------------------------------------------------
-        # Étape 2 : contrôles préalables (messages d'erreur explicites)
+        # ÉTAPE 2 : contrôles préalables (messages d'erreur explicites)
         # ------------------------------------------------------------------
+        # On vérifie AVANT de calculer que tout est en place, pour
+        # éviter des erreurs techniques incompréhensibles en plein
+        # milieu de la chaîne. Chaque contrôle, s'il échoue, affiche
+        # une phrase claire dans le journal et stoppe proprement.
+
+        # Contrôle 1 : la couche aire-geo doit être choisie.
         if parameters.get('AIREGEO') is None:
             raise QgsProcessingException(
                 "Sélectionnez la couche aire-geo dans le formulaire.")
 
+        # Contrôle 2 : les trois couches de travail doivent exister
+        # dans le projet, avec l'identifiant annoncé en PARTIE 1.
+        # (Si une couche a été supprimée/rechargée, son identifiant
+        # a changé : il faut mettre à jour la CONFIGURATION.)
         for identifiant, libelle in [
                 (COUCHE_COMMUNE_2010, 'communes 2010 (IGN)'),
                 (COUCHE_EMPRISE_PERSO, 'emprise personnalisée'),
@@ -337,9 +543,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                     u'commande Python indiquée en commentaire).'
                     % libelle)
 
-        # Contrôle spécifique : la couche des communes 2010 doit avoir
-        # une sélection (ce sont les communes à cartographier en
-        # partie), sinon le calcul produit un résultat vide.
+        # Contrôle 3 : la couche des communes 2010 doit avoir une
+        # SÉLECTION. Ce sont les communes à cartographier en partie ;
+        # sans sélection, le calcul produirait un résultat vide.
         couche_com10 = projet.mapLayer(COUCHE_COMMUNE_2010)
         if couche_com10 is not None and \
                 couche_com10.selectedFeatureCount() == 0:
@@ -349,15 +555,49 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                 u"d'abord les communes à afficher en partie, puis "
                 u"relancez l'outil.")
 
+        # Contrôle 4 : retrouver le GeoPackage où écrire le résultat.
         chemin_gpkg = self._chemin_gpkg(feedback)
 
         # ------------------------------------------------------------------
-        # Étape 3 : chaîne de calcul (intégrée depuis l'export du modele)
+        # ÉTAPE 3 : chaîne de calcul (l'ancien modèle, converti en Python)
         # ------------------------------------------------------------------
+        # Cette section est la transcription, nettoyée et commentée, de
+        # l'export Python du modèle "calcul des emprises". Le principe :
+        #
+        #   - la chaîne comporte 26 PAS, exécutés dans l'ordre ;
+        #   - chaque pas produit une COUCHE TEMPORAIRE (disparaît à la
+        #     fermeture de QGIS) rangée dans le dictionnaire "outputs" :
+        #     outputs['NomDuPas']['OUTPUT'] ;
+        #   - le pas suivant la reprend comme entrée 'INPUT' (on
+        #     "branche" les algos les uns aux autres, comme dans le
+        #     modeleur) ;
+        #   - chaque 'native:xxx' est un algorithme de la boîte à
+        #     outils (dissolve, clip, fieldcalculator...) : ce sont
+        #     exactement les mêmes outils que ceux que l'on clique
+        #     dans l'interface ;
+        #   - avant chaque pas, deux lignes répétitives mettent à
+        #     jour la barre de progression (multi.setCurrentStep) et
+        #     vérifient si l'utilisateur a cliqué sur "Annuler".
+        #
+        # Deux points d'attache à préserver si vous retouchez :
+        #   1) l'ENTRÉE du premier pas : parameters['AIREGEO'] ;
+        #   2) le dernier pas doit s'appeler 'Mini_vue' (son résultat
+        #      est repris à l'ÉTAPE 4 pour écraser le GeoPackage).
+        #
+        # Si le nombre de pas change, penser à :
+        #   - corriger le compteur de QgsProcessingMultiStepFeedback :
+        #     la barre de progression compte 27 crans, le dernier
+        #     (setCurrentStep(26)) clôturant la chaîne, structure
+        #     héritée de l'export d'origine du modèle ;
+        #   - renuméroter les multi.setCurrentStep(n) en suivant.
+        #
         multi = QgsProcessingMultiStepFeedback(27, feedback)
         outputs = {}
 
-        # --- Regrouper (dissolve de l'aire-geo) ---
+        # --- PAS 1/26 : Regrouper -------------------------------------------
+        # "dissolve" : fusionne toutes les formes de l'aire-geo en
+        # une seule (utile si le périmètre est composé de plusieurs
+        # morceaux : Îles, enclaves...).
         self._pas('Regrouper', 'native:dissolve', {
             'FIELD': [''],
             'INPUT': parameters['AIREGEO'],
@@ -369,7 +609,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Extraire commune 2010 ---
+        # --- PAS 2/26 : Extraire commune 2010 --------------------------------
+        # Copie dans une couche temporaire les communes 2010
+        # SÉLECTIONNÉES au préalable (celles à cartographier en
+        # partie).
         self._pas('ExtraireCommune2010', 'native:saveselectedfeatures', {
             'INPUT': COUCHE_COMMUNE_2010,
             'OUTPUT': QgsProcessing.TEMPORARY_OUTPUT,
@@ -379,7 +622,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Extraire par expression ---
+        # --- PAS 3/26 : Extraire par expression ------------------------------
+        # Copie les emprises personnalisées (l'expression 'true'
+        # signifie "toutes", sans filtre).
         self._pas('ExtraireParExpression', 'native:extractbyexpression', {
             'EXPRESSION': 'true',
             'INPUT': COUCHE_EMPRISE_PERSO,
@@ -390,7 +635,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Répare geom com 2010 ---
+        # --- PAS 4/26 : Réparer les géométries (communes 2010) ---------------
+        # Corrige les formes invalides (auto-intersections, sommets
+        # en double...) qui feraient échouer les pas suivants.
         self._pas('RpareGeomCom2010', 'native:fixgeometries', {
             'INPUT': outputs['ExtraireCommune2010']['OUTPUT'],
             'METHOD': 0,  # Ligne de travail
@@ -401,7 +648,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- aire com 2010 ---
+        # --- PAS 5/26 : Aire communes 2010 ------------------------------------
+        # Ajoute une colonne "airecom10" : la superficie de chaque
+        # commune en hectares ($area est en m2, on divise par 10 000).
         self._pas('AireCom2010', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'airecom10',
@@ -416,7 +665,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Point dans la surface ---
+        # --- PAS 6/26 : Point dans la surface ---------------------------------
+        # Calcule un point représentatif à l'intérieur de chaque
+        # commune 2010 (servira à repérer la commune 2026 qui la
+        # recouvre).
         self._pas('PointDansLaSurface', 'native:pointonsurface', {
             'ALL_PARTS': False,
             'INPUT': outputs['RpareGeomCom2010']['OUTPUT'],
@@ -427,7 +679,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Sélection par localisation ---
+        # --- PAS 7/26 : Sélection par localisation -----------------------------
+        # Sélectionne, dans les communes 2026, celles qui CONTIENNENT
+        # un des points calculés au pas 6 (relation spatiale
+        # "intersecte").
         self._pas('SlectionParLocalisation', 'native:selectbylocation', {
             'INPUT': COUCHE_COMMUNE_2026,
             'INTERSECT': outputs['PointDansLaSurface']['OUTPUT'],
@@ -439,14 +694,16 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Extraire les communes 2026 ---
+        # --- PAS 8/26 : Extraire les communes 2026 ------------------------------
+        # Copie la sélection dans une couche temporaire.
         self._pas('ExtraireLesCommunes2026', 'native:saveselectedfeatures', {
             'INPUT': COUCHE_COMMUNE_2026,
             'OUTPUT': QgsProcessing.TEMPORARY_OUTPUT,
         }, context, multi, outputs)
 
-        # Nettoyage : la sélection laissée sur la couche des communes
-        # 2026 est retirée (l'extraction a déjà été faite ci-dessus).
+        # Nettoyage : on retire la sélection laissée sur la couche
+        # des communes 2026 (l'extraction a déjà été faite ci-dessus,
+        # il ne faut pas la laisser visible à l'écran).
         couche_com26 = projet.mapLayer(COUCHE_COMMUNE_2026)
         if couche_com26:
             couche_com26.removeSelection()
@@ -455,7 +712,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- repare com 2026 ---
+        # --- PAS 9/26 : Réparer les géométries (communes 2026) ----------------
         self._pas('RepareCom2026', 'native:fixgeometries', {
             'INPUT': outputs['ExtraireLesCommunes2026']['OUTPUT'],
             'METHOD': 0,  # Ligne de travail
@@ -466,7 +723,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- aire com 2026 ---
+        # --- PAS 10/26 : Aire communes 2026 -------------------------------------
+        # Superficie de chaque commune 2026 en hectares.
         self._pas('AireCom2026', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'airecom26',
@@ -481,7 +739,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- xmin_com26 ---
+        # --- PAS 11/26 : xmin des communes 2026 -----------------------------------
+        # Coordonnée X minimale de chaque commune 2026 (bord ouest).
         self._pas('Xmin_com26', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'xmin_com26',
@@ -496,7 +755,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- xmax_com26 ---
+        # --- PAS 12/26 : xmax des communes 2026 -----------------------------------
+        # Coordonnée X maximale (bord est). Les pas s'enchaînent
+        # couche après couche : chacun reprend la sortie du précédent.
         self._pas('Xmax_com26', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'xmax_com26',
@@ -511,7 +772,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- ymin_com26 ---
+        # --- PAS 13/26 : ymin des communes 2026 -----------------------------------
+        # Coordonnée Y minimale (bord sud).
         self._pas('Ymin_com26', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'ymin_com26',
@@ -526,7 +788,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- ymax_com26 ---
+        # --- PAS 14/26 : ymax des communes 2026 -----------------------------------
+        # Coordonnée Y maximale (bord nord).
         self._pas('Ymax_com26', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'ymax_com26',
@@ -541,7 +804,12 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Joindre les attributs par localisation ---
+        # --- PAS 15/26 : Joindre les attributs par localisation -------------------
+        # Rapproche chaque commune 2010 de la commune 2026 qui la
+        # recouvre le plus (jointure spatiale) : les infos de 2026
+        # (nom, insee, aire, coordonnées) sont ajoutées à côté de
+        # celles de 2010, avec un préfixe "_". Les communes sans
+        # correspondance sont écartées (DISCARD_NONMATCHING).
         self._pas('JoindreLesAttributsParLocalisation',
                   'native:joinattributesbylocation', {
             'DISCARD_NONMATCHING': True,
@@ -558,7 +826,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Couper ---
+        # --- PAS 16/26 : Couper ------------------------------------------------------
+        # Découpe les communes jointes avec le périmètre de
+        # l'aire-geo (issu du pas 1) : on ne garde que la partie
+        # située DANS l'aire géographique.
         self._pas('Couper', 'native:clip', {
             'INPUT': outputs['JoindreLesAttributsParLocalisation']['OUTPUT'],
             'OVERLAY': outputs['Regrouper']['OUTPUT'],
@@ -569,7 +840,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Fusionner des couches vecteur ---
+        # --- PAS 17/26 : Fusionner des couches vecteur --------------------------------
+        # Empile le résultat du pas 16 et les emprises
+        # personnalisées (pas 3) dans une couche unique.
         self._pas('FusionnerDesCouchesVecteur', 'native:mergevectorlayers', {
             'CRS': None,
             'LAYERS': [outputs['Couper']['OUTPUT'],
@@ -581,7 +854,13 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- Refactoriser les champs ---
+        # --- PAS 18/26 : Refactoriser les champs ---------------------------------------
+        # Grand ménage des colonnes : on garde et renomme ce qui est
+        # utile pour la carte. Chaque ligne de FIELDS_MAPPING fait :
+        #   'expression' -> calculé depuis les colonnes existantes
+        #   'name'       -> nouveau nom de colonne
+        #   'type'       -> type de données (10 = texte, 2 = entier...)
+        #   'length'     -> longueur maximale du texte
         self._pas('RefactoriserLesChamps', 'native:refactorfields', {
             'FIELDS_MAPPING': [
                 {'expression': 'upper("_nom")', 'length': 254,
@@ -623,7 +902,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- xmin ---
+        # --- PAS 19/26 : xmin de l'emprise -----------------------------------------------
+        # Coordonnée X minimale de CHAQUE emprise finale (bord ouest).
         self._pas('Xmin', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'xmin',
@@ -638,7 +918,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- xmax ---
+        # --- PAS 20/26 : xmax de l'emprise -----------------------------------------------
         self._pas('Xmax', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'xmax',
@@ -653,7 +933,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- ymin ---
+        # --- PAS 21/26 : ymin de l'emprise -----------------------------------------------
         self._pas('Ymin', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'ymin',
@@ -668,7 +948,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- ymax ---
+        # --- PAS 22/26 : ymax de l'emprise -----------------------------------------------
+        # À ce stade, chaque emprise connaît les limites de sa
+        # propre rectangle englobant (xmin, xmax, ymin, ymax).
         self._pas('Ymax', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'ymax',
@@ -683,7 +965,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- scale ---
+        # --- PAS 23/26 : échelle ------------------------------------------------------------
+        # Calcule l'échelle (colonne "scale") à laquelle afficher
+        # l'emprise pour qu'elle tienne dans le cadre de la carte
+        # (200 unités de largeur/hauteur disponibles, marge de 5 %).
         self._pas('Scale', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'scale',
@@ -698,7 +983,11 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- fusion ---
+        # --- PAS 24/26 : fusion ---------------------------------------------------------------
+        # Drapeau "fusion" : 1 si la commune 2010 et la commune 2026
+        # diffèrent de plus de 10 % en superficie (sinon 0). Sert à
+        # repérer les communes dont le périmètre a fusionné avec le
+        # voisin entre les deux millésimes.
         self._pas('Fusion', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'fusion',
@@ -718,7 +1007,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- partie ---
+        # --- PAS 25/26 : partie -----------------------------------------------------------------
+        # Drapeau "partie" : 1 si l'emprise ne couvre qu'une partie
+        # de la commune 2026 (l'emprise et la commune diffèrent de
+        # plus de 10 %), sinon 0. Ce sont les communes "en partie".
         self._pas('Partie', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'partie',
@@ -734,12 +1026,17 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         if multi.isCanceled():
             return {}
 
-        # --- mini_vue ---
-        # NB : dans l'export d'origine, ce pas contenait une clé
-        # 'OUTPUT' en double (tentative d'écriture directe dans le
-        # GPKG, écrasée par TEMPORARY_OUTPUT) : le résultat était
-        # perdu. Ici : sortie temporaire, puis écrasement explicite
-        # de la couche du GPKG à l'étape 4.
+        # --- PAS 26/26 : Mini_vue ----------------------------------------------------------------
+        # Drapeau "mini_vue" : 1 = l'emprise doit apparaître en vue
+        # principale, 0 = elle ne sert qu'en vue de situation.
+        # C'est cette colonne que filtre la couche emprise_atlas du
+        # projet ("mini_vue" = 1).
+        #
+        # NB : dans l'export d'origine du modèle, ce pas contenait
+        # une clé 'OUTPUT' en double (tentative d'écriture directe
+        # dans le GPKG, écrasée par TEMPORARY_OUTPUT) : le résultat
+        # était perdu. Ici : sortie temporaire, puis écrasement
+        # explicite de la couche du GPKG à l'ÉTAPE 4.
         self._pas('Mini_vue', 'native:fieldcalculator', {
             'FIELD_LENGTH': 0,
             'FIELD_NAME': 'mini_vue',
@@ -759,17 +1056,28 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             return {}
 
         # ------------------------------------------------------------------
-        # Étape 4 : écrasement de la couche emprise_atlas du GeoPackage
+        # ÉTAPE 4 : écrasement de la couche emprise_atlas du GeoPackage
         # ------------------------------------------------------------------
+        # La chaîne est terminée : son résultat final (outputs
+        # ['Mini_vue'], une couche temporaire) remplace la couche
+        # "emprise_atlas" DANS le GeoPackage. La couche temporaire
+        # disparaîtra à la fermeture de QGIS ; le GeoPackage, lui,
+        # gardera le résultat.
         self._ecraser_couche_gpkg(
             chemin_gpkg, outputs['Mini_vue']['OUTPUT'], context, feedback)
 
         # ------------------------------------------------------------------
-        # Étape 5 : rafraîchissement et sauvegarde éventuels
+        # ÉTAPE 5 : rafraîchissement et sauvegarde éventuels
         # ------------------------------------------------------------------
+        # La couche emprise_atlas du projet pointe toujours vers le
+        # GeoPackage : il suffit de la RECHARGER pour qu'elle montre
+        # les nouvelles données (sinon l'écran afficherait encore
+        # l'ancien contenu).
         if self.parameterAsBoolean(parameters, 'RAFRAICHIR_COUCHE', context):
             self._rafraichir_couche(projet, chemin_gpkg, feedback)
 
+        # Sauvegarde optionnelle du projet dans le GeoPackage
+        # (décochée par défaut : QGIS propose déjà Ctrl+S).
         if self.parameterAsBoolean(parameters, 'SAUVER_PROJET', context):
             if projet.write():
                 feedback.pushInfo('Projet sauvegardé.')
@@ -777,11 +1085,12 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                 feedback.pushWarning(
                     'Échec de la sauvegarde du projet dans le GeoPackage.')
 
+        # Message final : s'il apparaît dans le journal, tout a marché.
         feedback.pushInfo('Terminé.')
         return {}
 
     # ---------------------------------------------------------------------
-    # Fonctions utilitaires
+    # 2.5. Fonctions utilitaires
     # ---------------------------------------------------------------------
 
     @staticmethod
@@ -789,6 +1098,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         """Trouve le chemin du GeoPackage : CHEMIN_GPKG forcé, sinon
         le fichier du projet s'il est enregistré dans un .gpkg, sinon
         la source de la couche emprise_atlas du projet."""
+        # Stratégie 1 : le chemin a été forcé dans la CONFIGURATION.
         if CHEMIN_GPKG:
             if not os.path.exists(CHEMIN_GPKG):
                 raise QgsProcessingException(
@@ -797,14 +1107,20 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
 
         projet = QgsProject.instance()
 
-        # 1) Le projet est-il enregistré dans le GeoPackage ?
+        # Stratégie 2 : le projet est-il enregistré DANS un .gpkg ?
+        # (QGIS permet de ranger le projet et les données dans un
+        # même fichier GeoPackage. Le '|layername=' éventuel est
+        # retiré : on ne garde que le chemin du fichier.)
         fichier = (projet.fileName() or '').split('|')[0]
         if fichier.lower().endswith('.gpkg') and os.path.exists(fichier):
             feedback.pushInfo('GeoPackage détecté depuis le projet : %s'
                               % fichier)
             return fichier
 
-        # 2) Une couche du projet venant du GeoPackage ?
+        # Stratégie 3 : on inspecte toutes les couches du projet et
+        # on repère celle qui vient de la couche emprise_atlas d'un
+        # .gpkg. C'est cette stratégie qui fonctionne quand le
+        # projet est enregistré en .qgs à côté du GeoPackage.
         cible = 'layername=%s' % NOM_COUCHE_GPKG
         for couche in list(projet.mapLayers().values()):
             uri = couche.dataProvider().dataSourceUri()
@@ -816,6 +1132,8 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                         % (NOM_COUCHE_GPKG, chemin))
                     return chemin
 
+        # Rien trouvé : on explique quoi faire plutôt que d'afficher
+        # une erreur technique obscure.
         raise QgsProcessingException(
             "Impossible de trouver le GeoPackage automatiquement : "
             "le projet n'est pas enregistré dans un .gpkg et aucune "
@@ -826,14 +1144,15 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
     def _ecraser_couche_gpkg(chemin_gpkg, chemin_source, context, feedback):
         """Écrase la couche NOM_COUCHE_GPKG du GeoPackage avec le
         résultat de la chaîne de calcul."""
+        # Sécurité : le GeoPackage doit exister.
         if not os.path.exists(chemin_gpkg):
             raise QgsProcessingException(
                 'GeoPackage introuvable : %s' % chemin_gpkg)
 
-        # Le résultat de la chaîne est une couche temporaire référencée
-        # par son identifiant dans le contexte Processing : on la
-        # résout depuis le contexte (ou le projet), avec repli sur
-        # une lecture directe du chemin.
+        # Le résultat de la chaîne est une couche temporaire
+        # référencée par son IDENTIFIANT dans le contexte Processing
+        # (pas un simple chemin de fichier) : on la résout via le
+        # contexte, avec repli sur une lecture directe du chemin.
         couche = QgsProcessingUtils.mapLayerFromString(
             chemin_source, context)
         if couche is None:
@@ -844,18 +1163,24 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                 "Impossible de lire le résultat du calcul : %s"
                 % chemin_source)
 
+        # Préparation de l'écriture : on demande au pilote GPKG de
+        # REMPLACER la couche existante (CreateOrOverwriteLayer) au
+        # lieu de tout le fichier (les autres couches du GeoPackage
+        # ne sont pas touchées).
         options = QgsVectorFileWriter.SaveVectorOptions()
         options.driverName = 'GPKG'
         options.layerName = NOM_COUCHE_GPKG
         options.actionOnExistingFile = \
             QgsVectorFileWriter.CreateOrOverwriteLayer
 
-        # Selon la version de QGIS, writeAsVectorFormatV3 renvoie un
-        # tuple de 2, 3 ou 4 valeurs (code d'erreur, message d'erreur,
-        # nouveau nom de fichier, nouvelle couche). Dans tous les cas,
-        # la première valeur est le code d'erreur et la deuxième le
-        # message : on ne déballera donc plus jamais le tuple en
-        # nombre fixe de variables.
+        # Écriture effective. Selon la version de QGIS,
+        # writeAsVectorFormatV3 renvoie un tuple de 2, 3 ou 4
+        # valeurs (code d'erreur, message d'erreur, nouveau nom de
+        # fichier, nouvelle couche). Dans tous les cas, la PREMIÈRE
+        # valeur est le code d'erreur et la deuxième le message :
+        # on lit donc par position, sans jamais déballer le tuple
+        # en nombre fixe de variables (c'est ce qui faisait planter
+        # les premières versions du script).
         retour = QgsVectorFileWriter.writeAsVectorFormatV3(
             couche, chemin_gpkg,
             QgsProject.instance().transformContext(), options)
@@ -868,12 +1193,19 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             raise QgsProcessingException(
                 "Erreur d'écriture dans le GeoPackage (%s) : %s"
                 % (erreur, message))
+        # Confirmation dans le journal : c'est le premier des trois
+        # messages attendus en cas de succès.
         feedback.pushInfo(
             'Couche "%s" écrasée dans le GeoPackage.' % NOM_COUCHE_GPKG)
 
     @staticmethod
     def _rafraichir_couche(projet, chemin_gpkg, feedback):
         """Recharge les couches du projet pointant vers la couche écrasée."""
+        # On parcourt toutes les couches du projet et on repère
+        # celles dont la source pointe vers le GeoPackage ET la
+        # couche emprise_atlas. (Les comparaisons se font en
+        # minuscules avec des '/' pour être insensibles aux
+        # différences d'écriture des chemins Windows.)
         gpkg_norm = os.path.abspath(chemin_gpkg).replace('\\', '/').lower()
         cible = 'layername=%s' % NOM_COUCHE_GPKG
         nb = 0
@@ -883,8 +1215,11 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
             uri = couche.dataProvider().dataSourceUri()
             uri_norm = uri.replace('\\', '/').lower()
             if gpkg_norm in uri_norm and cible in uri_norm:
+                # reloadData() relit le contenu du GeoPackage :
+                # la couche du projet affiche immédiatement le
+                # nouveau résultat, filtre d'affichage conservé.
                 couche.dataProvider().reloadData()
-                couche.triggerRepaint()
+                couche.triggerRepaint()   # redessine la carte
                 nb += 1
                 # NB : reloadData suppose que la structure des champs est
                 # inchangée. Si l'écrasement modifie les champs, il faut
