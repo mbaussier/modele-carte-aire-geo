@@ -1,10 +1,10 @@
 # modele-carte-aire-geo
 
-Outil QGIS (testé avec QGIS 3.28 LTR) : point d'entrée unique "Calcul des emprises" pour la carte aire-geo.
+Outil QGIS (testé avec QGIS 3.28 LTR) : point d'entrée unique "Génération des cartes d'aire-geo" pour la carte aire-geo.
 
 ## Ce que fait l'outil
 
-Au double-clic dans la boîte à outils Traitements (Scripts > Emprises > Calcul des emprises) :
+Au double-clic dans la boîte à outils Traitements (Scripts > Génération des cartes d'aire-geo > Formulaire et calcul des emprises) :
 
 1. Affiche un formulaire (identification de la demande, dates, sources...)
 2. Écrit les valeurs saisies dans les variables du projet, utilisables dans toute la mise en forme de la carte et les compositions Atlas via les expressions @REF_INAO, @DATE_CN, @SIGNE_SIQO, etc.
@@ -33,7 +33,7 @@ Copier le fichier calcul_emprises.py dans le dossier des scripts Processing du p
 - Windows : %AppData%\QGIS\QGIS3\profiles\<profil>\processing\scripts\
 - Linux : ~/.local/share/QGIS/QGIS3/profiles/<profil>/processing/scripts/
 
-L'outil apparaît dans la boîte à outils Traitements, sous Scripts > Emprises > Calcul des emprises.
+L'outil apparaît dans la boîte à outils Traitements, sous Scripts > Génération des cartes d'aire-geo > Formulaire et calcul des emprises.
 
 ## Installation automatique (macro projet)
 

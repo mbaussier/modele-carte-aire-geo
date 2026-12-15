@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Calcul des emprises (point d'entrée unique)
-===========================================
+Génération des cartes d'aire-geo (point d'entrée unique)
+=========================================================
 
 Ce script est un "algorithme" pour la boîte à outils Traitements de
 QGIS. Il remplace deux manipulations par un seul double-clic :
@@ -36,7 +36,8 @@ profil, puis relancer QGIS :
   Linux   : ~/.local/share/QGIS/QGIS3/profiles/<profil>/processing/scripts/
 
 L'outil apparaît alors dans la boîte à outils Traitements, sous
-Scripts > Emprises > "Calcul des emprises".
+Scripts > Génération des cartes d'aire-geo > "Formulaire et calcul
+des emprises".
 
 MODE D'EMPLOI
 -------------
@@ -369,16 +370,18 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         return 'calcul_emprises_formulaire'
 
     def displayName(self):
-        # Nom affiché dans la boîte à outils.
-        return 'Calcul des emprises'
+        # Nom de l'outil dans la boîte à outils (feuille de
+        # l'arborescence, sous le dossier ci-dessous).
+        return 'Formulaire et calcul des emprises'
 
     def group(self):
-        # Sous-dossier de la rubrique Scripts dans la boîte à outils.
-        return 'Emprises'
+        # Dossier de rangement dans la boîte à outils, sous la
+        # rubrique Scripts.
+        return "Génération des cartes d'aire-geo"
 
     def groupId(self):
-        # Identifiant interne du sous-dossier.
-        return 'emprises'
+        # Identifiant interne du dossier (sans espaces ni accents).
+        return 'generation_cartes_aire_geo'
 
     def createInstance(self):
         # Permet à QGIS de créer une copie vierge de l'outil
