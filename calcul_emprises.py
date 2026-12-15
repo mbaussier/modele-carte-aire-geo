@@ -1354,3 +1354,4 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         else:
             feedback.pushInfo(
                 'Aucune couche du projet ne pointe vers "%s" : '
+                'ajoutez-la au projet si besoin.' % NOM_COUCHE_GPKG)
