@@ -12,6 +12,20 @@ Au double-clic dans la boîte à outils Traitements (Scripts > Emprises > Calcul
 4. Écrase la couche emprise_atlas du GeoPackage du projet avec le résultat
 5. Recharge la couche dans le projet et rafraîchit la carte
 
+## Formulaire et contrôles de saisie
+
+- Signe : liste déroulante AOP / IGP / STG
+- Type de CN : liste déroulante AGRO / VITI
+- Type de dépôt : liste déroulante MAE / DF
+- Référence INAO : obligatoire, forme aaaa-CNxxxx (aaaa = l'année, chaque x peut rester la lettre x ou être remplacé par un chiffre), ex. 2026-CN0123
+- Identifiant de la dénomination : obligatoire, 4 chiffres ou "xxxx"
+- Nom du SIQO : obligatoire (ne peut pas rester vide)
+- Date du CN : obligatoire
+- Début et fin de consultation : si le type de dépôt choisi est MAE, ces deux dates sont exigées au lancement
+- Date des données IGN : retirée du formulaire (la variable @DATE_IGN du projet n'est plus touchée par l'outil)
+
+En QGIS 3.28, une valeur refusée est signalée au moment d'exécuter : le champ est surligné (fond jaune) et la barre de messages affiche "Wrong or missing parameter value" en nommant le champ. Les versions plus récentes de QGIS signalent ces erreurs en direct pendant la saisie.
+
 ## Installation
 
 Copier le fichier calcul_emprises.py dans le dossier des scripts Processing du profil QGIS, puis relancer QGIS :
@@ -40,11 +54,11 @@ La section CONFIGURATION en tête du script contient :
 - COUCHE_AIREGEO : identifiant de la couche aire-geo, qui pré-remplit le formulaire
 - CHEMIN_GPKG : chemin du GeoPackage (par défaut, détection automatique depuis la couche emprise_atlas du projet)
 - COUCHE_COMMUNE_2010, COUCHE_EMPRISE_PERSO, COUCHE_COMMUNE_2026 : identifiants des couches du projet utilisées par la chaîne de calcul (à mettre à jour si les couches sont supprimées ou rechargées)
-- VARIABLES : liste des variables de projet instanciées par le formulaire (types disponibles : number, string, date, enum)
+- VARIABLES : liste des variables de projet instanciées par le formulaire. Types disponibles : number, string, date, enum. Clés optionnelles : 'motif' (expression régulière que la valeur d'un champ texte doit respecter), 'obligatoire' (rend une date requise), 'multiligne' (texte long)
 
 ## Remarques
 
 - Avant le calcul, sélectionner sur la couche "sélectionnez les communes à cartographier en partie" les communes à afficher en partie : le script interrompt avec un message clair si aucune sélection n'est active.
 - Éviter de lancer l'outil pendant qu'une couche du GeoPackage est en session d'édition (risque de verrou OGR).
-- Si le modèle évolue dans le modeleur QGIS, reporter les changements dans la chaîne intégrée au script.
+- Si le modèle évolue dans le modeleur QGIS, reporter les changements dans la chaîne intégrée au script (section "Étape 3", balisée et commentée pas par pas).
 - En cas d'échec, le pas fautif est identifié dans l'onglet Journal de la boîte de dialogue et dans le panneau Messages (Vue > Panneaux > Messages, onglet Processing).

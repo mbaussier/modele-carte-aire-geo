@@ -45,6 +45,9 @@ MODE D'EMPLOI
    communes à cartographier en partie", les communes à afficher
    en partie (sinon le script s'arrête avec un message clair).
 2. Double-cliquer sur l'outil, remplir le formulaire, Exécuter.
+   Certains champs sont contrôlés (listes déroulantes, valeurs
+   obligatoires, formats refusés) : une valeur incorrecte est
+   signalée au moment d'exécuter (champ surligné + message).
 3. La couche emprise_atlas est recalculée puis écrasée dans le
    GeoPackage ; la carte se met à jour toute seule.
 
@@ -83,6 +86,7 @@ COMMENT SE REPÉRER DANS CE FICHIER
 # Rien à modifier ici.
 
 import os                      # chemins de fichiers (existe, existe pas...)
+import re                      # motifs de texte (validation du formulaire)
 
 from qgis.core import (        # briques du coeur de QGIS
     QgsProcessing,             #   utilitaires Processing (sorties temporaires)
@@ -102,6 +106,52 @@ from qgis.core import (        # briques du coeur de QGIS
     QgsVectorFileWriter,       #  écriture de fichiers (dont GeoPackage)
 )
 from qgis import processing    # moteur d'exécution des algorithmes
+
+
+# ===========================================================================
+# VALIDATION DU FORMULAIRE
+# ===========================================================================
+# Un "champ contrôlé" est un champ texte qui refuse les valeurs ne
+# respectant pas un motif donné (une expression régulière : une
+# sorte de gabarit que le texte doit épouser).
+#
+# En QGIS 3.28, une valeur refusée est signalée AU MOMENT D'EXÉCUTER :
+# le champ est surligné (fond jaune) et la barre de messages affiche
+# "Wrong or missing parameter value" en nommant le champ. Les
+# versions plus récentes de QGIS font la même vérification en direct
+# pendant la saisie : ce code restera valable tel quel.
+#
+# Les motifs sont fournis par les entrées de la liste VARIABLES
+# (clé 'motif') : rien à écrire ici pour ajouter un contrôle.
+
+class ParametreTexteControle(QgsProcessingParameterString):
+    """Un champ texte qui n'accepte que les valeurs respectant
+    le motif (expression régulière) fourni au constructeur."""
+
+    def __init__(self, name='', description='', motif='', **kwargs):
+        # On mémorise le motif, puis on laisse la classe de base
+        # de QGIS construire le champ normalement.
+        self.motif = motif
+        super(ParametreTexteControle, self).__init__(
+            name, description, **kwargs)
+
+    def checkValueIsAcceptable(self, value, context=None):
+        # QGIS appelle cette méthode pour décider si la valeur
+        # saisie est acceptable. Ordre des vérifications :
+        #   1) la classe de base (champ obligatoire non vide) ;
+        #   2) le motif (gabarit) du champ.
+        if not super(ParametreTexteControle,
+                     self).checkValueIsAcceptable(value, context):
+            return False
+        texte = '' if value is None else str(value)
+        return re.match(self.motif, texte) is not None
+
+    def clone(self):
+        # Copie du champ (utilisée par QGIS dans certains cas).
+        return ParametreTexteControle(
+            self.name(), self.description(), self.motif,
+            defaultValue=self.defaultValue(),
+            multiLine=self.multiLine())
 
 
 # ===========================================================================
@@ -186,10 +236,13 @@ COUCHE_COMMUNE_2026 = (
 #                 'number' -> champ numérique (précisez 'entier': True
 #                             pour un nombre entier)
 #                 'string' -> champ texte ('multiligne': True pour un
-#                             texte long sur plusieurs lignes)
-#                 'date'   -> sélecteur de date, FACULTATIF (laissé
-#                             vide = la valeur actuelle du projet est
-#                             conservée)
+#                             texte long ; 'motif': expression
+#                             régulière que la valeur doit respecter,
+#                             sinon elle est refusée au lancement)
+#                 'date'   -> sélecteur de date (facultatif par
+#                             défaut ; 'obligatoire': True pour le
+#                             rendre requis ; laissé vide = la valeur
+#                             actuelle du projet est conservée)
 #                 'enum'   -> liste déroulante (clé 'options'
 #                             obligatoire)
 #   'param'   : nom interne du champ (ne pas changer sans raison).
@@ -197,67 +250,82 @@ COUCHE_COMMUNE_2026 = (
 #   'var'     : nom de la variable projet : @var, utilisable dans
 #               les expressions de la carte.
 #   'defaut'  : valeur pré-remplie dans le formulaire.
+#   'motif'   : (facultatif, champ texte) expression régulière que
+#               la valeur doit respecter.
+#   'obligatoire' : (facultatif, date) True = champ requis.
 #
 # Pour AJOUTER une variable : copier un bloc existant, coller,
 # adapter. Pour la RETIRER : supprimer le bloc.
 
 VARIABLES = [
     # ---- Identification de la demande ----
+    # Référence INAO : forme aaaa-CNxxxx (aaaa = l'année, chaque x
+    # peut rester la lettre x ou être remplacé par un chiffre).
+    # Exemples valides : 2026-CN0123, 2026-CNxxxx. Tout autre format
+    # est refusé au lancement (champ surligné + message).
     {
         'type': 'string', 'param': 'REF_INAO',
-        'label': 'Référence INAO', 'var': 'REF_INAO',
-        'defaut': '2026-CNxxx',
+        'label': 'Référence INAO (aaaa-CNxxxx)', 'var': 'REF_INAO',
+        'defaut': '2026-CNxxxx',
+        'motif': r'^\d{4}-CN[0-9xX]{4}$',
     },
+    # Identifiant de la dénomination : 4 chiffres OU "xxxx".
+    # Toute autre valeur (vide, moins de 4 chiffres, mélange de
+    # chiffres et de lettres...) est refusée au lancement.
     {
         'type': 'string', 'param': 'ID_DENOM',
-        'label': 'Identifiant de la dénomination', 'var': 'ID_DENOM',
-        'defaut': '1234',
+        'label': 'ID dénomination (4 chiffres ou xxxx)',
+        'var': 'ID_DENOM',
+        'defaut': 'xxxx',
+        'motif': r'^(\d{4}|[xX]{4})$',
     },
+    # Nom du SIQO : obligatoire (le champ ne peut pas rester vide).
     {
         'type': 'string', 'param': 'NOM_SIQO',
         'label': 'Nom du SIQO', 'var': 'NOM_SIQO',
         'defaut': 'MonSIQO',
     },
+    # Signe : liste déroulante. La valeur écrite dans le projet est
+    # le TEXTE choisi (AOP, IGP ou STG), pas un numéro.
     {
-        'type': 'string', 'param': 'SIGNE_SIQO',
-        'label': 'Signe (AOP, IGP...)', 'var': 'SIGNE_SIQO',
-        'defaut': 'AOP',
-        # Pour restreindre le choix à une liste déroulante, remplacez
-        # par : 'type': 'enum', 'options': ['AOP', 'IGP'], 'defaut': 0,
+        'type': 'enum', 'param': 'SIGNE_SIQO',
+        'label': 'Signe', 'var': 'SIGNE_SIQO',
+        'options': ['AOP', 'IGP', 'STG'], 'defaut': 0,
     },
+    # Type de comité national : liste déroulante.
     {
-        'type': 'string', 'param': 'TYPE_CN',
-        'label': 'Type de CN (AGRO, VIN...)', 'var': 'TYPE_CN',
-        'defaut': 'AGRO',
-        # Liste déroulante possible :
-        # 'type': 'enum', 'options': ['AGRO', 'VIN'], 'defaut': 0,
+        'type': 'enum', 'param': 'TYPE_CN',
+        'label': 'Type de CN', 'var': 'TYPE_CN',
+        'options': ['AGRO', 'VITI'], 'defaut': 0,
     },
+    # Type de dépôt : liste déroulante. Si « MAE » est choisi, les
+    # dates de début et de fin de consultation deviennent
+    # OBLIGATOIRES (contrôle au lancement, Étape 2).
     {
-        'type': 'string', 'param': 'TYPE_DEPOT',
+        'type': 'enum', 'param': 'TYPE_DEPOT',
         'label': 'Type de dépôt', 'var': 'TYPE_DEPOT',
-        'defaut': 'MAE',
+        'options': ['MAE', 'DF'], 'defaut': 0,
     },
     # ---- Dates ----
     # Laisser une date vide = la valeur actuelle de la variable dans
     # le projet est conservée (aucun changement).
+    # La date du CN est OBLIGATOIRE.
     {
         'type': 'date', 'param': 'DATE_CN',
         'label': 'Date du CN', 'var': 'DATE_CN',
         'format': 'dd/MM/yyyy', 'defaut': None,
+        'obligatoire': True,
     },
+    # Dates de consultation : exigées au lancement si le type de
+    # dépôt choisi est MAE.
     {
         'type': 'date', 'param': 'DATE_DEB_CONSULTATION',
-        'label': 'Début de consultation', 'var': 'DATE_DEB_CONSULTATION',
+        'label': 'Début consultation', 'var': 'DATE_DEB_CONSULTATION',
         'format': 'dd/MM/yyyy', 'defaut': None,
     },
     {
         'type': 'date', 'param': 'DATE_FIN_CONSULTATION',
-        'label': 'Fin de consultation', 'var': 'DATE_FIN_CONSULTATION',
-        'format': 'dd/MM/yyyy', 'defaut': None,
-    },
-    {
-        'type': 'date', 'param': 'DATE_IGN',
-        'label': 'Date des données IGN', 'var': 'DATE_IGN',
+        'label': 'Fin consultation', 'var': 'DATE_FIN_CONSULTATION',
         'format': 'dd/MM/yyyy', 'defaut': None,
     },
     # ---- Sources (texte long) ----
@@ -269,7 +337,8 @@ VARIABLES = [
         'multiligne': True,
     },
     # NB : les variables AOC_AGRO, AOC_VIN, IGP_AGRO, IGP_VIN (intitulés
-    # complets des comités nationaux) ne figurent PAS dans le
+    # complets des comités nationaux) et DATE_IGN (date des données
+    # IGN, retirée du formulaire) ne figurent PAS dans le
     # formulaire : elles conservent leur valeur actuelle dans le
     # projet, sans être touchées par l'outil.
 ]
@@ -348,7 +417,7 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         # couche existe encore dans le projet (sinon, l'utilisateur
         # la choisit dans la liste déroulante).
         self.addParameter(QgsProcessingParameterVectorLayer(
-            'AIREGEO', 'aire-geo (périmètre de la dénomination)',
+            'AIREGEO', 'aire-geo (dénomination)',
             types=[QgsProcessing.TypeVectorPolygon],
             defaultValue=COUCHE_AIREGEO))
 
@@ -365,17 +434,28 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                           else QgsProcessingParameterNumber.Double),
                     defaultValue=v['defaut']))
             elif v['type'] == 'string':
-                # Champ texte (une ou plusieurs lignes).
-                self.addParameter(QgsProcessingParameterString(
-                    v['param'], v['label'], defaultValue=v['defaut'],
-                    multiLine=v.get('multiligne', False)))
+                # Champ texte (une ou plusieurs lignes). Si un
+                # 'motif' est précisé, le champ refuse les valeurs
+                # qui ne le respectent pas (voir la classe
+                # ParametreTexteControle en tête de fichier).
+                if v.get('motif'):
+                    self.addParameter(ParametreTexteControle(
+                        v['param'], v['label'], motif=v['motif'],
+                        defaultValue=v['defaut'],
+                        multiLine=v.get('multiligne', False)))
+                else:
+                    self.addParameter(QgsProcessingParameterString(
+                        v['param'], v['label'], defaultValue=v['defaut'],
+                        multiLine=v.get('multiligne', False)))
             elif v['type'] == 'date':
-                # Sélecteur de date, FACULTATIF (optional=True) :
-                # on peut le laisser vide.
+                # Sélecteur de date. Facultatif par défaut ; devient
+                # OBLIGATOIRE si 'obligatoire': True dans VARIABLES
+                # (le lancement est refusé tant qu'il est vide).
                 self.addParameter(QgsProcessingParameterDateTime(
                     v['param'], v['label'],
                     type=QgsProcessingParameterDateTime.Date,
-                    optional=True, defaultValue=v.get('defaut')))
+                    optional=not v.get('obligatoire', False),
+                    defaultValue=v.get('defaut')))
             elif v['type'] == 'enum':
                 # Liste déroulante : QGIS renverra un NUMÉRO
                 # d'option, traduit en texte plus loin
@@ -392,16 +472,18 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         # Permet de ne mettre à jour QUE les variables (sans
         # relancer le calcul), ou d'automatiser le rechargement
         # et la sauvegarde.
+        # NB : les libellés sont volontairement courts, pour que
+        # le formulaire reste compact à l'écran.
         self.addParameter(QgsProcessingParameterBoolean(
-            'LANCER_CALCUL', 'Relancer le calcul des emprises',
+            'LANCER_CALCUL', 'Relancer le calcul',
             defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(
             'RAFRAICHIR_COUCHE',
-            "Recharger la couche emprise_atlas dans le projet",
+            'Recharger la couche emprise_atlas',
             defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(
             'SAUVER_PROJET',
-            'Sauvegarder le projet dans le GeoPackage',
+            'Sauvegarder le projet',
             defaultValue=False))
 
     # ------------------------------------------------------------------
@@ -465,6 +547,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         # valeur saisie puis on l'enregistre comme variable du projet.
         # Une fois écrite, la variable est immédiatement lisible par
         # la carte et les compositions, via @nom_variable.
+        # (type_depot mémorisera le type de dépôt choisi : il sert au
+        # contrôle des dates de consultation, Étape 2.)
+        type_depot = None
         for v in VARIABLES:
             if v['type'] == 'number':
                 # Les nombres sont lus en entier ou en décimal.
@@ -506,6 +591,9 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                 projet, v['var'], valeur)
             # Chaque écriture est confirmée dans le journal.
             feedback.pushInfo('Variable @%s = %s' % (v['var'], valeur))
+            # Mémorisation du type de dépôt (contrôle de l'Étape 2).
+            if v['param'] == 'TYPE_DEPOT':
+                type_depot = valeur
 
         # L'utilisateur peut décocher "Relancer le calcul" pour ne
         # faire QUE la mise à jour des variables : on s'arrête là.
@@ -555,7 +643,22 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
                 u"d'abord les communes à afficher en partie, puis "
                 u"relancez l'outil.")
 
-        # Contrôle 4 : retrouver le GeoPackage où écrire le résultat.
+        # Contrôle 4 : dépôt MAE -> dates de consultation obligatoires.
+        # QGIS 3.28 ne peut pas afficher/masquer des champs du
+        # formulaire selon le choix d'une liste déroulante : ce
+        # contrôle au lancement remplace ce comportement.
+        if type_depot == 'MAE':
+            for param, libelle in [
+                    ('DATE_DEB_CONSULTATION', 'Début de consultation'),
+                    ('DATE_FIN_CONSULTATION', 'Fin de consultation')]:
+                date = self.parameterAsDateTime(parameters, param, context)
+                if date is None or not date.isValid():
+                    raise QgsProcessingException(
+                        u"Type de dépôt « MAE » : la date « %s » doit être "
+                        u"renseignée (obligatoire pour un dépôt MAE)."
+                        % libelle)
+
+        # Contrôle 5 : retrouver le GeoPackage où écrire le résultat.
         chemin_gpkg = self._chemin_gpkg(feedback)
 
         # ------------------------------------------------------------------
