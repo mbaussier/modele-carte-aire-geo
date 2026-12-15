@@ -316,7 +316,7 @@ VARIABLES = [
     {
         'type': 'enum', 'param': 'TYPE_CN',
         'label': 'Type de CN', 'var': 'TYPE_CN',
-        'options': ['AGRO', 'VITI'], 'defaut': 0,
+        'options': ['AGRO', 'VIN'], 'defaut': 0,
     },
     # Type de dépôt : liste déroulante. Si « MAE » est choisi, les
     # dates de début et de fin de consultation deviennent
@@ -324,7 +324,7 @@ VARIABLES = [
     {
         'type': 'enum', 'param': 'TYPE_DEPOT',
         'label': 'Type de dépôt', 'var': 'TYPE_DEPOT',
-        'options': ['MAE', 'DF'], 'defaut': 0,
+        'options': ['MAE', 'DF', 'PNO'], 'defaut': 0,
     },
     # ---- Dates ----
     # Laisser une date vide = la valeur actuelle de la variable dans

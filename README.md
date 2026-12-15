@@ -15,8 +15,8 @@ Au double-clic dans la boîte à outils Traitements (Scripts > Génération des 
 ## Formulaire et contrôles de saisie
 
 - Signe : liste déroulante AOP / IGP / STG
-- Type de CN : liste déroulante AGRO / VITI
-- Type de dépôt : liste déroulante MAE / DF
+- Type de CN : liste déroulante AGRO / VIN
+- Type de dépôt : liste déroulante MAE / DF / PNO
 - Référence INAO : obligatoire, forme aaaa-CNxxxx ou aaaa-CPxxxx (aaaa = l'année, chaque x peut rester la lettre x ou être remplacé par un chiffre), ex. 2026-CN0123, 2026-CP1234, 2025-CPxxxx
 - Identifiant de la dénomination : obligatoire, 4 chiffres ou "xxxx"
 - Nom du SIQO : obligatoire (ne peut pas rester vide)
