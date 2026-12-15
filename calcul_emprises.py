@@ -124,6 +124,20 @@ from qgis import processing    # moteur d'exécution des algorithmes
 #
 # Les motifs sont fournis par les entrées de la liste VARIABLES
 # (clé 'motif') : rien à écrire ici pour ajouter un contrôle.
+#
+# COMMENT LIRE UN MOTIF (légende des symboles utilisés dans ce fichier)
+# ---------------------------------------------------------------------
+#   ^            début du texte
+#   $            fin du texte (rien ne doit suivre)
+#   \d           un chiffre (de 0 à 9)
+#   \d{4}        exactement 4 chiffres, ex. 2026
+#   [0-9xX]      un caractère au choix : un chiffre, x ou X
+#   [0-9xX]{4}   4 caractères de ce genre, ex. 0123 ou xxxx
+#   (A|B)        soit A, soit B
+#
+# Exemple : le motif ^\d{4}-CN[0-9xX]{4}$ se lit "4 chiffres, puis
+# -CN, puis 4 caractères (chiffre ou x), et rien d'autre".
+# Il accepte 2026-CN0123 et 2026-CNxxxx, mais pas 26-CN01 ni 2026-CN01a.
 
 class ParametreTexteControle(QgsProcessingParameterString):
     """Un champ texte qui n'accepte que les valeurs respectant
@@ -268,7 +282,7 @@ VARIABLES = [
         'type': 'string', 'param': 'REF_INAO',
         'label': 'Référence INAO (aaaa-CNxxxx)', 'var': 'REF_INAO',
         'defaut': '2026-CNxxxx',
-        'motif': r'^\d{4}-CN[0-9xX]{4}$',
+        'motif': r'^\d{4}-CN[0-9xX]{4}$',   # légende en tête de fichier
     },
     # Identifiant de la dénomination : 4 chiffres OU "xxxx".
     # Toute autre valeur (vide, moins de 4 chiffres, mélange de
@@ -278,7 +292,7 @@ VARIABLES = [
         'label': 'ID dénomination (4 chiffres ou xxxx)',
         'var': 'ID_DENOM',
         'defaut': 'xxxx',
-        'motif': r'^(\d{4}|[xX]{4})$',
+        'motif': r'^(\d{4}|[xX]{4})$',   # 4 chiffres OU xxxx
     },
     # Nom du SIQO : obligatoire (le champ ne peut pas rester vide).
     {
@@ -366,7 +380,10 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
     # l'outil. Elles ne calculent rien.
 
     def name(self):
-        # Nom interne technique (sans espaces ni accents).
+        # Nom interne technique (sans espaces ni accents). Il est
+        # DIFFÉRENT du libellé affiché : le renommage ci-dessous ne
+        # doit pas l'entraîner, sinon les appels du type
+        # processing.run("calcul_emprises_formulaire", ...) casseraient.
         return 'calcul_emprises_formulaire'
 
     def displayName(self):
@@ -1337,4 +1354,3 @@ class CalculEmprisesFormulaire(QgsProcessingAlgorithm):
         else:
             feedback.pushInfo(
                 'Aucune couche du projet ne pointe vers "%s" : '
-                'ajoutez-la au projet si besoin.' % NOM_COUCHE_GPKG)
