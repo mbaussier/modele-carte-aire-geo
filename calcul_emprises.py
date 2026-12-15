@@ -1,3 +1,4 @@
+
 # -*- coding: utf-8 -*-
 """
 Génération des cartes d'aire-geo (point d'entrée unique)
@@ -135,9 +136,12 @@ from qgis import processing    # moteur d'exécution des algorithmes
 #   [0-9xX]{4}   4 caractères de ce genre, ex. 0123 ou xxxx
 #   (A|B)        soit A, soit B
 #
-# Exemple : le motif ^\d{4}-CN[0-9xX]{4}$ se lit "4 chiffres, puis
-# -CN, puis 4 caractères (chiffre ou x), et rien d'autre".
-# Il accepte 2026-CN0123 et 2026-CNxxxx, mais pas 26-CN01 ni 2026-CN01a.
+#   [NP]         la lettre N ou la lettre P, au choix
+#
+# Exemple : le motif ^\d{4}-C[NP][0-9xX]{4}$ se lit "4 chiffres,
+# puis -CN ou -CP, puis 4 caractères (chiffre ou x), et rien d'autre".
+# Il accepte 2026-CN0123, 2026-CP1234 et 2025-CPxxxx,
+# mais pas 26-CN01 ni 2026-CQ0123.
 
 class ParametreTexteControle(QgsProcessingParameterString):
     """Un champ texte qui n'accepte que les valeurs respectant
@@ -274,15 +278,16 @@ COUCHE_COMMUNE_2026 = (
 
 VARIABLES = [
     # ---- Identification de la demande ----
-    # Référence INAO : forme aaaa-CNxxxx (aaaa = l'année, chaque x
-    # peut rester la lettre x ou être remplacé par un chiffre).
-    # Exemples valides : 2026-CN0123, 2026-CNxxxx. Tout autre format
-    # est refusé au lancement (champ surligné + message).
+    # Référence INAO : forme aaaa-CNxxxx ou aaaa-CPxxxx (aaaa = l'année,
+    # chaque x peut rester la lettre x ou être remplacé par un chiffre).
+    # Exemples valides : 2026-CN0123, 2026-CP1234, 2025-CPxxxx.
+    # Tout autre format est refusé au lancement (champ surligné + message).
     {
         'type': 'string', 'param': 'REF_INAO',
-        'label': 'Référence INAO (aaaa-CNxxxx)', 'var': 'REF_INAO',
+        'label': 'Référence INAO (aaaa-CNxxxx ou aaaa-CPxxxx)',
+        'var': 'REF_INAO',
         'defaut': '2026-CNxxxx',
-        'motif': r'^\d{4}-CN[0-9xX]{4}$',   # légende en tête de fichier
+        'motif': r'^\d{4}-C[NP][0-9xX]{4}$',   # légende en tête de fichier
     },
     # Identifiant de la dénomination : 4 chiffres OU "xxxx".
     # Toute autre valeur (vide, moins de 4 chiffres, mélange de
